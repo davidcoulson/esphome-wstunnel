@@ -9,8 +9,10 @@ enum class Uplink : uint8_t { NONE, LTE, OTHER };
 struct FailoverInput {
   uint32_t now_ms;
   Uplink uplink;
-  bool handshake_since_switch;  // peer_up can still be true from the previous path, so it is not enough alone
+  // peer_up can still be true from the previous path, so it is not enough alone. While probing: a direct handshake.
+  bool handshake_since_switch;
   bool peer_up;
+  bool can_probe{true};
 };
 
 // Picks the path. No ESPHome or ESP-IDF here, so it runs in tests/test_failover.cpp.
@@ -37,6 +39,11 @@ class Failover {
       this->entered_ += elapsed;
       this->last_good_ += elapsed;
       this->backup_since_ += elapsed;
+      if (this->probing_) {
+        this->probing_ = false;
+        this->backup_since_ = now;
+        this->enter_(Path::WEBSOCKET, now);
+      }
       if (in.uplink == Uplink::OTHER)
         this->on_other_(now, elapsed);
       else
@@ -54,6 +61,7 @@ class Failover {
     if (this->probing_) {
       if (good) {
         this->probing_ = false;
+        this->enter_(Path::DIRECT, now);
       } else if (now - this->entered_ >= DIRECT_PROBE_MS) {
         this->probing_ = false;
         this->backup_since_ = now;
@@ -66,13 +74,14 @@ class Failover {
       }
     } else if (bad_for >= BACKUP_TRY_MS) {
       this->enter_(Path::DIRECT, now);
-    } else if (now - this->backup_since_ >= DIRECT_RETRY_MS) {
+    } else if (now - this->backup_since_ >= DIRECT_RETRY_MS && in.can_probe) {
       this->probing_ = true;
-      this->enter_(Path::DIRECT, now);
+      this->entered_ = now;
     }
     return this->path_;
   }
 
+  // The path stays WEBSOCKET meanwhile.
   bool probing() const { return this->probing_; }
 
  protected:
@@ -82,11 +91,6 @@ class Failover {
       this->other_ = true;
       this->other_ms_ = 0;
       this->worked_ = false;  // WireGuard restarts, so its peer_up no longer adds 180 s
-      if (this->probing_) {
-        this->probing_ = false;
-        this->backup_since_ = now;
-        this->enter_(Path::WEBSOCKET, now);
-      }
     } else if (this->other_ms_ < OTHER_SETTLE_MS) {
       this->other_ms_ += elapsed;
     }

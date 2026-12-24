@@ -33,6 +33,8 @@ class WgWstunnel final : public PollingComponent {
   void set_path_sensor(text_sensor::TextSensor *sensor) { this->path_sensor_ = sensor; }
 
  protected:
+  void start_probe_();
+  void stop_probe_(bool direct);
   void switch_to_(Path path);
   void publish_path_();
   void run_();
@@ -50,8 +52,7 @@ class WgWstunnel final : public PollingComponent {
   bool restarting_{false};
 
   QueueHandle_t queue_{nullptr};
-  std::atomic<bool> wanted_{false};         // whether run_() should keep the WebSocket open
-  std::atomic<bool> tunnel_active_{false};  // false on DIRECT, also while a probe keeps the WebSocket open
+  std::atomic<bool> wanted_{false};  // whether run_() should keep the WebSocket open
   std::atomic<bool> connected_{false};
   std::atomic<bool> closed_{false};
   FrameBuffer rx_;  // only touched by the WebSocket client's task

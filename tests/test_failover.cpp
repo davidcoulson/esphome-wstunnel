@@ -13,9 +13,12 @@ struct Sim {
   Path p = Path::DIRECT;
   explicit Sim(uint32_t s) : start(s) { step(); }
   void step() {
-    Path before = p;
+    const Path before = p;
+    const bool was_probing = f.probing();
     p = f.update({start + t, uplink, hs, up});
-    if (p != before) hs = up = false;  // a switch restarts WireGuard
+    if (was_probing && uplink == Uplink::LTE && p == Path::DIRECT) return;  // proven: carries on without a restart
+    if (p != before) hs = up = false;  // any other switch restarts WireGuard
+    else if (f.probing() != was_probing) hs = was_probing && up;  // hs is about the direct path during a probe
   }
   void to(uint32_t ms) {
     while (t < ms) { t += 1000; step(); }
@@ -47,17 +50,17 @@ static void probe(uint32_t s, bool direct_works) {
   m.to(180000); assert(m.p == Path::WEBSOCKET);
   m.up = m.hs = true;
   m.run(1799000); assert(m.p == Path::WEBSOCKET);
-  m.run(1000); assert(m.p == Path::DIRECT && m.f.probing());
+  m.run(1000); assert(m.p == Path::WEBSOCKET && m.f.probing());
   if (direct_works) {
-    m.run(5000); m.up = m.hs = true;
+    m.run(5000); assert(m.p == Path::WEBSOCKET); m.hs = true;
     m.run(1000); assert(m.p == Path::DIRECT && !m.f.probing());
     m.run(3600000); assert(m.p == Path::DIRECT);
   } else {
-    m.run(24000); assert(m.p == Path::DIRECT && m.f.probing());
+    m.run(24000); assert(m.p == Path::WEBSOCKET && m.f.probing());
     m.run(1000); assert(m.p == Path::WEBSOCKET && !m.f.probing());
-    m.up = m.hs = true;
-    m.run(1799000); assert(m.p == Path::WEBSOCKET);  // the 30 min starts again
-    m.run(1000); assert(m.p == Path::DIRECT);
+    // The backup's session was never touched, so it needs no new handshake. The 30 min starts again.
+    m.run(1799000); assert(m.p == Path::WEBSOCKET && !m.f.probing());
+    m.run(1000); assert(m.p == Path::WEBSOCKET && m.f.probing());
   }
 }
 
@@ -68,9 +71,10 @@ static void stale_peer_up_is_not_success() {
   f.update({t, Uplink::LTE, false, false});
   assert(f.update({t += 180000, Uplink::LTE, false, false}) == Path::WEBSOCKET);
   f.update({t += 1000, Uplink::LTE, true, true});
-  assert(f.update({t += 1800000, Uplink::LTE, true, true}) == Path::DIRECT);
-  assert(f.update({t += 1000, Uplink::LTE, false, true}) == Path::DIRECT && f.probing());
-  assert(f.update({t += 24000, Uplink::LTE, false, true}) == Path::WEBSOCKET);
+  assert(f.update({t += 1800000, Uplink::LTE, true, true, false}) == Path::WEBSOCKET && !f.probing());  // waits
+  assert(f.update({t += 1000, Uplink::LTE, true, true, true}) == Path::WEBSOCKET && f.probing());
+  assert(f.update({t += 1000, Uplink::LTE, false, true}) == Path::WEBSOCKET && f.probing());
+  assert(f.update({t += 24000, Uplink::LTE, false, true}) == Path::WEBSOCKET && !f.probing());
 }
 
 static void drop_on_backup(uint32_t s) {
@@ -101,14 +105,16 @@ static void lost_lte_holds(uint32_t s) {
   m.up = true; m.run(1000); assert(m.p == Path::WEBSOCKET);
 }
 
-static void lost_lte_holds_a_probe(uint32_t s) {
+static void lost_lte_ends_a_probe(uint32_t s) {
   Sim m(s);
   m.to(180000); m.up = m.hs = true; m.run(1800000);
   assert(m.f.probing());
-  m.run(20000); m.uplink = Uplink::NONE; m.run(60000);
-  assert(m.p == Path::DIRECT && m.f.probing());
-  m.uplink = Uplink::LTE; m.run(4000); assert(m.f.probing());
-  m.run(1000); assert(m.p == Path::WEBSOCKET);
+  // The session keeps ageing without LTE, and only the backup can renew it if direct is dead.
+  m.run(10000); m.uplink = Uplink::NONE; m.run(1000);
+  assert(m.p == Path::WEBSOCKET && !m.f.probing());
+  m.run(60000); m.uplink = Uplink::LTE;
+  m.run(1799000); assert(m.p == Path::WEBSOCKET && !m.f.probing());  // the 30 min starts again
+  m.run(1000); assert(m.f.probing());
 }
 
 static void wifi_wins(uint32_t s) {
@@ -190,7 +196,7 @@ static void healthy_direct_stays() {
 int main() {
   for (uint32_t s : {0u, 0xFFFFFFFFu - 200000u, 0xFFFFFFFFu - 1900000u}) {  // the last two cross the 32-bit wrap
     cycle(s); working_direct_fails(s); probe(s, true); probe(s, false); drop_on_backup(s);
-    lost_lte_holds(s); lost_lte_holds_a_probe(s); wifi_wins(s);
+    lost_lte_holds(s); lost_lte_ends_a_probe(s); wifi_wins(s);
     short_wifi_keeps_the_clock(s); short_wifi_returns_to_backup(s); short_wifi_after_working_direct(s);
     long_outage_does_not_use_up_the_retry(s); wifi_handshake_does_not_count_on_lte(s);
     short_wifi_sessions_do_not_add_up(s);

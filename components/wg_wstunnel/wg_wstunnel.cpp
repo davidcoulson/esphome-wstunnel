@@ -12,11 +12,14 @@
 #include <lwip/netif.h>
 #include <lwip/pbuf.h>
 #include <lwip/tcpip.h>
+#include <lwip/udp.h>
+#include <wireguard.h>
 #include <wireguardif.h>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "probe.h"
 
 namespace esphome::wg_wstunnel {
 
@@ -41,6 +44,56 @@ static Uplink uplink() {
   if (key == nullptr)
     return Uplink::NONE;
   return strcmp(key, "PPP_DEF") == 0 ? Uplink::LTE : Uplink::OTHER;
+}
+
+// One for the whole program, like the library's output hook. Only touched on the lwIP thread or with LwIPLock held.
+static Probe probe;
+
+// shortcut: Wireguard keeps its context, and so the current endpoint name, protected. This is the standard way around
+// that without a copy of the name that can go stale; drop it once ESPHome has a getter.
+using WireguardCtx = wireguard_ctx_t wireguard::Wireguard::*;
+WireguardCtx wireguard_ctx();
+template<WireguardCtx M> struct ExposeCtx {
+  friend WireguardCtx wireguard_ctx() { return M; }
+};
+template struct ExposeCtx<&wireguard::Wireguard::wg_ctx_>;
+
+// The functions below need the lwIP thread or LwIPLock.
+
+// WireGuard's interface comes and goes with every restart, so look it up each time.
+static struct netif *find_netif() {
+  struct netif *netif;
+  NETIF_FOREACH(netif) {
+    if (netif->name[0] == 'w' && netif->name[1] == 'g' && netif->state != nullptr)
+      return netif;
+  }
+  return nullptr;
+}
+
+static struct wireguard_peer *find_peer() {
+  struct netif *netif = find_netif();
+  if (netif == nullptr)
+    return nullptr;
+  for (auto &peer : static_cast<struct wireguard_device *>(netif->state)->peers) {
+    if (peer.valid)
+      return &peer;
+  }
+  return nullptr;
+}
+
+static uint32_t own_handshake(const struct wireguard_peer *peer) {
+  const auto &session = peer->curr_keypair;
+  return Probe::own_handshake(session.valid, session.initiator, session.keypair_millis);
+}
+
+// ESPHome's WiFi retries keep clearing lwIP's DNS servers while the board is on LTE, so set them just before a lookup.
+// A backup path is only ever used on LTE.
+static void set_dns_servers() {
+  ip_addr_t server;
+  ipaddr_aton("1.1.1.1", &server);
+  dns_setserver(0, &server);
+  ipaddr_aton("9.9.9.9", &server);
+  dns_setserver(1, &server);
 }
 
 void WgWstunnel::setup() {
@@ -70,23 +123,77 @@ void WgWstunnel::publish_path_() {
 }
 
 void WgWstunnel::update() {
-  // A handshake counts only once WireGuard has restarted on this path and, on a backup, while the WebSocket is open.
-  const bool handshake = !this->restarting_ && this->wg_->get_latest_handshake() > 0 &&
-                         (this->path_ == Path::DIRECT || this->connected_);
-  const Path path = this->failover_.update({millis(), uplink(), handshake, this->wg_->is_peer_up()});
+  const bool was_probing = this->failover_.probing();
+  const Uplink link = uplink();
+  bool handshake;
+  bool can_probe = false;
+  if (was_probing) {
+    LwIPLock lock;
+    struct wireguard_peer *peer = find_peer();
+    handshake = peer != nullptr && probe.proven(own_handshake(peer));
+    // WireGuard has a valid session, so it would not try again by itself. It still waits 5 s between two attempts.
+    if (peer != nullptr && !handshake)
+      peer->send_handshake = true;
+  } else {
+    // A handshake counts only once WireGuard has restarted on this path and, on a backup, while the WebSocket is open.
+    handshake = !this->restarting_ && this->wg_->get_latest_handshake() > 0 &&
+                (this->path_ == Path::DIRECT || this->connected_);
+    LwIPLock lock;
+    const struct wireguard_peer *peer = find_peer();
+    can_probe = peer != nullptr && Probe::can_start(peer->curr_keypair.valid,
+                                                    wireguard_sys_now() - peer->curr_keypair.keypair_millis);
+  }
+  const Path path = this->failover_.update({millis(), link, handshake, this->wg_->is_peer_up(), can_probe});
+  if (!was_probing && this->failover_.probing())
+    this->start_probe_();
+  if (was_probing && !this->failover_.probing())
+    this->stop_probe_(link == Uplink::LTE && path == Path::DIRECT);
   if (path != this->path_)
     this->switch_to_(path);
-  if (path == Path::DIRECT && !this->failover_.probing())
-    this->wanted_ = false;
+}
+
+// The endpoint's address can change while the backup is in use, and only a restart would look it up again.
+static void on_resolved(const char *name, const ip_addr_t *ip, void *arg) {
+  struct wireguard_peer *peer = find_peer();
+  if (ip != nullptr && peer != nullptr && probe.active)
+    peer->connect_ip = *ip;
+}
+
+void WgWstunnel::start_probe_() {
+  ESP_LOGI(TAG, "Trying the direct path");
+  LwIPLock lock;
+  struct wireguard_peer *peer = find_peer();
+  probe.start(peer == nullptr ? 0 : own_handshake(peer));
+  set_dns_servers();
+  const char *endpoint = (this->wg_->*wireguard_ctx()).config->endpoint;
+  ip_addr_t ip;
+  if (dns_gethostbyname(endpoint, &ip, on_resolved, nullptr) == ERR_OK)
+    on_resolved(endpoint, &ip, nullptr);
+}
+
+void WgWstunnel::stop_probe_(bool direct) {
+  {
+    LwIPLock lock;  // once for both, or a packet in between would pull the server back to the WebSocket
+    probe.stop();
+    if (direct)
+      wireguardif_set_output_hook(nullptr, nullptr);
+    struct wireguard_peer *peer = find_peer();
+    if (peer != nullptr)
+      peer->send_handshake = direct;  // once more, in case a late packet from the WebSocket pulled the server back
+  }
+  if (!direct)
+    return;
+  // The probe's handshake already moved the session over, so nothing has to restart.
+  ESP_LOGW(TAG, "Direct path works, leaving %s", path_name(this->path_));
+  this->path_ = Path::DIRECT;
+  this->wanted_ = false;
+  this->publish_path_();
 }
 
 void WgWstunnel::switch_to_(Path path) {
-  ESP_LOGW(TAG, "Switching from %s to %s%s", path_name(this->path_), path_name(path),
-           this->failover_.probing() ? " (trying it)" : "");
+  ESP_LOGW(TAG, "Switching from %s to %s", path_name(this->path_), path_name(path));
   this->path_ = path;
-  if (path != Path::DIRECT)
-    this->wanted_ = true;
-  this->tunnel_active_ = path != Path::DIRECT;
+  this->wanted_ = path != Path::DIRECT;
   {
     LwIPLock lock;
     wireguardif_set_output_hook(path == Path::DIRECT ? nullptr : &WgWstunnel::output_, this);
@@ -108,6 +215,17 @@ void WgWstunnel::switch_to_(Path path) {
 
 err_t WgWstunnel::output_(struct pbuf *q, void *arg) {
   auto *self = static_cast<WgWstunnel *>(arg);
+  if (probe.active) {
+    struct wireguard_peer *peer = find_peer();
+    const uint32_t latest = peer == nullptr ? 0 : own_handshake(peer);
+    if (peer != nullptr && probe.use_udp(pbuf_get_at(q, 0), latest)) {
+      // Once proven, ip is the address that answered; connect_ip may have been looked up again since.
+      const bool proven = probe.proven(latest);
+      auto *device = static_cast<struct wireguard_device *>(find_netif()->state);
+      return udp_sendto_if(device->udp_pcb, q, proven ? &peer->ip : &peer->connect_ip,
+                           proven ? peer->port : peer->connect_port, device->underlying_netif);
+    }
+  }
   if (!self->connected_)
     return ERR_CONN;
   if (q->tot_len > MAX_PACKET)
@@ -123,17 +241,14 @@ err_t WgWstunnel::output_(struct pbuf *q, void *arg) {
   return ERR_OK;
 }
 
-// On the lwIP thread. WireGuard's interface comes and goes with every restart, so look it up for each packet.
+// On the lwIP thread.
 static void inject(void *arg) {
   auto *p = static_cast<struct pbuf *>(arg);
-  struct netif *netif;
-  NETIF_FOREACH(netif) {
-    if (netif->name[0] == 'w' && netif->name[1] == 'g') {
-      wireguardif_inject(netif, p);
-      return;
-    }
-  }
-  pbuf_free(p);
+  struct netif *netif = find_netif();
+  if (netif != nullptr && probe.accept(pbuf_get_at(p, 0)))
+    wireguardif_inject(netif, p);
+  else
+    pbuf_free(p);
 }
 
 void WgWstunnel::on_event_(void *arg, esp_event_base_t base, int32_t id, void *event_data) {
@@ -155,8 +270,7 @@ void WgWstunnel::on_event_(void *arg, esp_event_base_t base, int32_t id, void *e
       if (!self->rx_.add(data->payload_len, data->payload_offset, reinterpret_cast<const uint8_t *>(data->data_ptr),
                          data->data_len, data->op_code, data->fin))
         break;
-      // During a probe of the direct path, a handshake that arrives here would make a dead direct path look alive.
-      if (!self->tunnel_active_)
+      if (!self->wanted_)
         break;
       struct pbuf *p = pbuf_alloc(PBUF_RAW, data->payload_len, PBUF_RAM);  // PBUF_RAM is one piece, as WireGuard needs
       if (p == nullptr)
@@ -187,14 +301,8 @@ void WgWstunnel::run_() {
     }
     if (client == nullptr && wanted && (!was_wanted || age >= RECONNECT_MS)) {
       {
-        // ESPHome's WiFi retries keep clearing lwIP's DNS servers while the board is on LTE, so set them just before
-        // the lookup. A backup path is only ever used on LTE.
         LwIPLock lock;
-        ip_addr_t server;
-        ipaddr_aton("1.1.1.1", &server);
-        dns_setserver(0, &server);
-        ipaddr_aton("9.9.9.9", &server);
-        dns_setserver(1, &server);
+        set_dns_servers();
       }
       esp_websocket_client_config_t config{};
       config.uri = this->uri_;

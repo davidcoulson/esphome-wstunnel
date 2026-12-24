@@ -57,7 +57,8 @@ The times are constants in [failover.h](components/wg_wstunnel/failover.h).
 
 - To the backup: 3 minutes on LTE without a handshake, or, for a tunnel that was working, 1 minute after WireGuard reports the
   peer down (that is about 3 minutes after the last handshake).
-- Back to direct: it tries direct UDP every 30 minutes for 25 seconds, and stays there if a handshake succeeds.
+- Back to direct: every 30 minutes it spends 25 seconds trying a handshake over direct UDP, and moves over if one succeeds.
+  Everything else keeps using the backup meanwhile, so connections inside the tunnel stay open either way.
 - If the backup gets no handshake for 2 minutes, it goes back to trying direct.
 - WiFi or Ethernet: direct at once. If it lasts less than 5 minutes, LTE carries on where it was, backup included; after that
   it starts from scratch.
@@ -73,6 +74,7 @@ The times are constants in [failover.h](components/wg_wstunnel/failover.h).
 
 ```sh
 g++ -std=c++20 -Wall -Werror tests/test_failover.cpp -o /tmp/tf && /tmp/tf
+g++ -std=c++20 -Wall -Werror tests/test_probe.cpp -o /tmp/tp && /tmp/tp
 g++ -std=c++20 -Wall -Werror tests/test_frame.cpp -o /tmp/tr && /tmp/tr
 python3 tests/test_request.py
 ```
