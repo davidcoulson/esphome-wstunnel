@@ -123,6 +123,64 @@ static void wifi_wins(uint32_t s) {
   }
 }
 
+// WiFi that keeps coming back for a moment must not keep restarting the 180 s, or the backup is never used.
+static void short_wifi_keeps_the_clock(uint32_t s) {
+  Sim m(s);
+  m.run(100000);
+  m.uplink = Uplink::OTHER; m.run(20000); assert(m.p == Path::DIRECT);
+  m.uplink = Uplink::LTE;
+  m.run(79000); assert(m.p == Path::DIRECT);
+  m.run(1000); assert(m.p == Path::WEBSOCKET);
+}
+
+static void short_wifi_returns_to_backup(uint32_t s) {
+  for (bool probing : {false, true}) {
+    Sim m(s);
+    m.to(180000); m.up = m.hs = true;
+    m.run(probing ? 1805000 : 60000); assert(m.f.probing() == probing);
+    m.uplink = Uplink::OTHER; m.run(1000); assert(m.p == Path::DIRECT && !m.f.probing());
+    m.run(200000);
+    m.uplink = Uplink::NONE; m.run(10000); assert(m.p == Path::DIRECT);  // WiFi gone, LTE not yet the route
+    m.uplink = Uplink::LTE; m.run(1000); assert(m.p == Path::WEBSOCKET);
+    m.run(100000); assert(m.p == Path::WEBSOCKET);  // time to reconnect
+  }
+}
+
+// WiFi restarts WireGuard, so direct that worked on LTE gets the full 180 s again, not the 60 s for a lost tunnel.
+static void short_wifi_after_working_direct(uint32_t s) {
+  Sim m(s);
+  m.to(10000); m.up = m.hs = true; m.run(60000);
+  m.uplink = Uplink::OTHER; m.run(20000);
+  m.uplink = Uplink::LTE; m.up = m.hs = false;
+  m.run(170000); assert(m.p == Path::DIRECT);
+}
+
+// The first check back on LTE can still see the handshake made over WiFi. It says nothing about LTE.
+static void wifi_handshake_does_not_count_on_lte(uint32_t s) {
+  Sim m(s);
+  m.to(180000); m.run(110000);  // the backup has failed for 110 of its 120 s
+  m.uplink = Uplink::OTHER; m.run(1000); m.up = m.hs = true; m.run(19000);
+  m.uplink = Uplink::LTE; m.run(9000); assert(m.p == Path::WEBSOCKET);
+  m.run(2000); assert(m.p == Path::DIRECT);
+}
+
+static void short_wifi_sessions_do_not_add_up(uint32_t s) {
+  Sim m(s);
+  m.to(180000); m.up = m.hs = true; m.run(60000);
+  m.uplink = Uplink::OTHER; m.run(200000);
+  m.uplink = Uplink::NONE; m.run(3600000);
+  m.uplink = Uplink::OTHER; m.run(110000);
+  m.uplink = Uplink::LTE; m.run(1000); assert(m.p == Path::WEBSOCKET);
+}
+
+static void long_outage_does_not_use_up_the_retry(uint32_t s) {
+  Sim m(s);
+  m.to(180000); m.up = m.hs = true; m.run(60000);
+  m.uplink = Uplink::NONE; m.run(3600000);
+  m.uplink = Uplink::LTE; m.run(10000);
+  assert(m.p == Path::WEBSOCKET && !m.f.probing());
+}
+
 static void healthy_direct_stays() {
   Sim m(0);
   m.up = m.hs = true;
@@ -133,6 +191,9 @@ int main() {
   for (uint32_t s : {0u, 0xFFFFFFFFu - 200000u, 0xFFFFFFFFu - 1900000u}) {  // the last two cross the 32-bit wrap
     cycle(s); working_direct_fails(s); probe(s, true); probe(s, false); drop_on_backup(s);
     lost_lte_holds(s); lost_lte_holds_a_probe(s); wifi_wins(s);
+    short_wifi_keeps_the_clock(s); short_wifi_returns_to_backup(s); short_wifi_after_working_direct(s);
+    long_outage_does_not_use_up_the_retry(s); wifi_handshake_does_not_count_on_lte(s);
+    short_wifi_sessions_do_not_add_up(s);
   }
   stale_peer_up_is_not_success();
   healthy_direct_stays();

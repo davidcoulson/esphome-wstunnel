@@ -16,7 +16,7 @@ struct FrameBuffer {
     if (offset == 0)
       this->have = 0;
     const bool ok = fin && opcode == 2 && payload_len > 0 && payload_len <= MAX_PACKET && len > 0 &&
-                    offset == this->have && len <= payload_len - offset;
+                    offset >= 0 && offset == this->have && len <= payload_len - offset;
     if (!ok) {
       this->have = -1;  // no offset matches until the next frame starts at 0
       return false;

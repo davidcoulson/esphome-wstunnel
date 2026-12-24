@@ -21,24 +21,30 @@ class Failover {
   static constexpr uint32_t BACKUP_TRY_MS = 120000;  // Cloudflare can take over a minute to notice a dead uplink
   static constexpr uint32_t DIRECT_RETRY_MS = 1800000;
   static constexpr uint32_t DIRECT_PROBE_MS = 25000;
+  static constexpr uint32_t OTHER_SETTLE_MS = 300000;  // WiFi that lasts this long makes LTE start from scratch
 
   Path update(const FailoverInput &in) {
     const uint32_t now = in.now_ms;
     const uint32_t elapsed = now - this->last_update_;
     this->last_update_ = now;
-    if (this->started_ && in.uplink == Uplink::NONE) {
-      // With no uplink neither path can be judged, so stop the clocks.
-      this->entered_ += elapsed;
-      this->last_good_ += elapsed;
-      return this->path_;
-    }
-    if (!this->started_ || in.uplink != Uplink::LTE) {
+    if (!this->started_) {
       this->started_ = true;
-      this->probing_ = false;
       this->enter_(Path::DIRECT, now);
       return this->path_;
     }
-    const bool good = in.peer_up && in.handshake_since_switch;
+    if (in.uplink != Uplink::LTE) {
+      // Neither path can be judged over LTE now, so stop the clocks.
+      this->entered_ += elapsed;
+      this->last_good_ += elapsed;
+      this->backup_since_ += elapsed;
+      if (in.uplink == Uplink::OTHER)
+        this->on_other_(now, elapsed);
+      else
+        this->other_ms_ = 0;
+      return this->other_ ? Path::DIRECT : this->path_;
+    }
+    const bool good = in.peer_up && in.handshake_since_switch && !this->other_;  // not the handshake made over WiFi
+    this->other_ = false;
     if (good) {
       this->last_good_ = now;
       this->worked_ = true;
@@ -70,6 +76,24 @@ class Failover {
   bool probing() const { return this->probing_; }
 
  protected:
+  // Direct at once, but path_ keeps what LTE goes back to: WiFi that comes and goes must not keep undoing the failover.
+  void on_other_(uint32_t now, uint32_t elapsed) {
+    if (!this->other_) {
+      this->other_ = true;
+      this->other_ms_ = 0;
+      this->worked_ = false;  // WireGuard restarts, so its peer_up no longer adds 180 s
+      if (this->probing_) {
+        this->probing_ = false;
+        this->backup_since_ = now;
+        this->enter_(Path::WEBSOCKET, now);
+      }
+    } else if (this->other_ms_ < OTHER_SETTLE_MS) {
+      this->other_ms_ += elapsed;
+    }
+    if (this->other_ms_ >= OTHER_SETTLE_MS)
+      this->enter_(Path::DIRECT, now);
+  }
+
   void enter_(Path p, uint32_t now) {
     this->path_ = p;
     this->worked_ = false;
@@ -80,6 +104,8 @@ class Failover {
   bool started_{false};
   bool probing_{false};
   bool worked_{false};  // since entering this path
+  bool other_{false};   // since leaving LTE for another uplink
+  uint32_t other_ms_{0};
   uint32_t last_update_{0};
   uint32_t entered_{0};
   uint32_t last_good_{0};

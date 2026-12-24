@@ -48,5 +48,9 @@ int main() {
   CHECK(!f.add(100, 0, src, 60, 2, true));
   CHECK(!f.add(100, 60, src, 41, 2, true));
   CHECK(!f.add(100, 0, src, -1, 2, true));
+  // a negative offset right after a refused piece, where have is -1 too
+  CHECK(!f.add(100, 60, src, 40, 2, true));
+  CHECK(!f.add(100, -1, src, 4, 2, true));
+  CHECK(f.have == -1);
   printf("frame ok\n");
 }

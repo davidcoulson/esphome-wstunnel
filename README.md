@@ -59,6 +59,8 @@ The times are constants in [failover.h](components/wg_wstunnel/failover.h).
   peer down (that is about 3 minutes after the last handshake).
 - Back to direct: it tries direct UDP every 30 minutes for 25 seconds, and stays there if a handshake succeeds.
 - If the backup gets no handshake for 2 minutes, it goes back to trying direct.
+- WiFi or Ethernet: direct at once. If it lasts less than 5 minutes, LTE carries on where it was, backup included; after that
+  it starts from scratch.
 
 ## Good to know
 
