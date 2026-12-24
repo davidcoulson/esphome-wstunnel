@@ -1,0 +1,50 @@
+# LTE-only example. Every address, name and secret here is a placeholder.
+esphome:
+  name: wg-wstunnel-example
+  libraries:
+    # ESPHome's WireGuard library plus the changes wg_wstunnel needs (see README).
+    - esphome/wireguard=https://github.com/davidcoulson/wireguard.git#0e8dc13296ff47b6da49d9af056e3ccbd85e0f66
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+
+logger:
+
+modem:
+  model: SIM7670
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+  apn: !secret apn
+
+# WireGuard needs a valid clock before its first handshake.
+time:
+  - platform: sntp
+    id: sntp_time
+
+wireguard:
+  id: wg
+  time_id: sntp_time
+  address: 192.0.2.66
+  private_key: !secret wg_private_key
+  peer_endpoint: wg.example.com
+  peer_port: 51820
+  peer_public_key: !secret wg_peer_public_key
+  peer_allowed_ips:
+    - 192.0.2.0/24
+  peer_persistent_keepalive: 25s
+
+external_components:
+  - source: github://davidcoulson/esphome-wstunnel@main
+    components: [wg_wstunnel]
+
+wg_wstunnel:
+  wireguard_id: wg
+  host: wg-ws.example.com
+  path_prefix: !secret wstunnel_path
+  access_client_id: !secret cf_access_client_id
+  access_client_secret: !secret cf_access_client_secret
+  target_host: 192.0.2.10   # the WireGuard server, as wstunnel reaches it
+  target_port: 51820
+  path:
+    name: WireGuard path

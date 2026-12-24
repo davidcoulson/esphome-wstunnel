@@ -1,0 +1,16 @@
+# Copy to config/restrictions.yaml (mode 600). Replace SECRET, and 192.0.2.10 with your WireGuard server.
+# wstunnel does not verify the client's token, so this file, not the token, is what limits it to that server.
+restrictions:
+  - name: "wireguard"
+    description: "UDP to the WireGuard server only, no reverse tunnels"
+    match:
+      - !PathPrefix "^SECRET$"
+    allow:
+      - !Tunnel
+        protocol:
+          - Udp
+        port:
+          - 51820
+        host: ^192\.0\.2\.10$
+        cidr:
+          - 192.0.2.10/32

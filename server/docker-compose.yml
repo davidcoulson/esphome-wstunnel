@@ -1,0 +1,13 @@
+# Runs next to cloudflared. Set LISTEN in .env to an address cloudflared can reach, and nothing else should.
+services:
+  wstunnel:
+    container_name: wstunnel
+    image: ghcr.io/erebe/wstunnel:v11.1.0@sha256:e2b62fac898406c73342e8e50fc21f7e221c17811aad532ed3a80a2e3c327b79
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+    # mask-frame: unmask what clients send (off by default, which garbles standard clients).
+    # ping 0s: the default 30 s ping would cost LTE data.
+    command: ["/home/app/wstunnel", "server", "--restrict-config", "/config/restrictions.yaml", "--websocket-mask-frame",
+              "--websocket-ping-frequency", "0s", "ws://${LISTEN}:8080"]
