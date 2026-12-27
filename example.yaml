@@ -3,7 +3,7 @@ esphome:
   name: wg-wstunnel-example
   libraries:
     # ESPHome's WireGuard library plus the changes wg_wstunnel needs (see README).
-    - esphome/wireguard=https://github.com/davidcoulson/wireguard.git#0e8dc13296ff47b6da49d9af056e3ccbd85e0f66
+    - esphome/wireguard=https://github.com/davidcoulson/wireguard.git#263c1c94a08f4105e9635e0904a1b2ba7dd99d7e
 
 esp32:
   variant: esp32s3

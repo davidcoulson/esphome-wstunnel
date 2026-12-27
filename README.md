@@ -25,8 +25,9 @@ Early. It runs on one board, a LilyGo ESP32-S3 with a SIM7670G modem, on ESPHome
   route. On WiFi or Ethernet the component stays on the direct path.
 - A patched WireGuard library, set under `esphome: libraries:` as in [example.yaml](example.yaml). The changes are proposed
   upstream: [#21](https://github.com/esphome-libs/wireguard/pull/21),
-  [#23](https://github.com/esphome-libs/wireguard/pull/23) and
-  [#24](https://github.com/esphome-libs/wireguard/pull/24). It does not build without the functions from #24.
+  [#23](https://github.com/esphome-libs/wireguard/pull/23),
+  [#24](https://github.com/esphome-libs/wireguard/pull/24) and
+  [#25](https://github.com/esphome-libs/wireguard/pull/25). It does not build without the functions from #24.
 - A Cloudflare Tunnel, with a Cloudflare Access service token on the hostname.
 - wstunnel, on a machine that `cloudflared` and the WireGuard server can both reach.
 
