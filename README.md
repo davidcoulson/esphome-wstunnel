@@ -17,14 +17,16 @@ Early. It runs on one board, a LilyGo ESP32-S3 with a SIM7670G modem, on ESPHome
 
 - Tested on that board over LTE: switching to the backup when the direct port is wrong, and returning to direct UDP.
 - Not tested: a network that really blocks UDP, other boards, other modems.
-- `example.yaml` compiles, but that exact file has not been run on hardware.
+- `example.yaml` compiles on ESPHome 2026.12.3, but that exact file has not been run on hardware.
 
 ## What it needs
 
 - An ESP32 using ESPHome's `modem` and `wireguard` components. The backup is only used while the modem is the default
   route. On WiFi or Ethernet the component stays on the direct path.
-- A patched WireGuard library, set under `esphome: libraries:` as in [example.yaml](example.yaml). The changes are proposed
-  upstream: [#21](https://github.com/esphome-libs/wireguard/pull/21),
+- ESPHome 2026.12.3 or newer for the setup in [example.yaml](example.yaml).
+- A patched WireGuard library, set under `esp32: framework: components:` as in the example. Since 2026.12.3, ESPHome ignores a
+  replacement set under `esphome: libraries:` on ESP32. The changes are proposed upstream:
+  [#21](https://github.com/esphome-libs/wireguard/pull/21),
   [#23](https://github.com/esphome-libs/wireguard/pull/23),
   [#24](https://github.com/esphome-libs/wireguard/pull/24) and
   [#25](https://github.com/esphome-libs/wireguard/pull/25). It does not build without the functions from #24.

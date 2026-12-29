@@ -1,13 +1,18 @@
 # LTE-only example. Every address, name and secret here is a placeholder.
 esphome:
   name: wg-wstunnel-example
-  libraries:
-    # ESPHome's WireGuard library plus the changes wg_wstunnel needs (see README).
-    - esphome/wireguard=https://github.com/davidcoulson/wireguard.git#263c1c94a08f4105e9635e0904a1b2ba7dd99d7e
+  min_version: 2026.12.3   # older versions take the WireGuard library from "libraries:" instead
 
 esp32:
   variant: esp32s3
   flash_size: 16MB
+  framework:
+    type: esp-idf
+    components:
+      # ESPHome's WireGuard library plus the changes wg_wstunnel needs (see README).
+      - name: esphome/wireguard
+        source: https://github.com/davidcoulson/wireguard.git
+        ref: 263c1c94a08f4105e9635e0904a1b2ba7dd99d7e
 
 logger:
 
