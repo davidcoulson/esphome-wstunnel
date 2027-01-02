@@ -12,7 +12,7 @@ esp32:
       # ESPHome's WireGuard library plus the changes wg_wstunnel needs (see README).
       - name: esphome/wireguard
         source: https://github.com/davidcoulson/wireguard.git
-        ref: 263c1c94a08f4105e9635e0904a1b2ba7dd99d7e
+        ref: 46e617ff7d29fd3b6b69f650b2ffc2fae21ce619
 
 logger:
 

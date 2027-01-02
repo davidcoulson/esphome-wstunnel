@@ -27,7 +27,6 @@ Early. It runs on one board, a LilyGo ESP32-S3 with a SIM7670G modem, on ESPHome
 - A patched WireGuard library, set under `esp32: framework: components:` as in the example. Since 2026.12.3, ESPHome ignores a
   replacement set under `esphome: libraries:` on ESP32. The changes are proposed upstream:
   [#21](https://github.com/esphome-libs/wireguard/pull/21),
-  [#23](https://github.com/esphome-libs/wireguard/pull/23),
   [#24](https://github.com/esphome-libs/wireguard/pull/24) and
   [#25](https://github.com/esphome-libs/wireguard/pull/25). It does not build without the functions from #24.
 - A Cloudflare Tunnel, with a Cloudflare Access service token on the hostname.
